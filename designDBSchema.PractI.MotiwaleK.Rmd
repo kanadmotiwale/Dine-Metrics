@@ -1,0 +1,209 @@
+---
+title: "Database Schema Design and Normalization"
+author: "Kanad Motiwale"
+date: "CS5200 Practicum I - Fall 2025"
+output:
+  pdf_document:
+    latex_engine: xelatex
+---
+
+# Part B: Design Normalized Database
+
+## 1. Functional Dependencies
+
+Based on the CSV file and SQLite database, I identify the following functional dependencies:
+
+### From CSV Data:
+
+**Server Entity:**
+$$\text{ServerEmpID} \rightarrow \text{ServerName, StartDateHired, EndDateHired, HourlyRate, ServerBirthDate, ServerTIN}$$
+
+**Restaurant Entity (from SQLite):**
+$$\text{rid} \rightarrow \text{rname, city, state, hasService}$$
+$$\text{rname} \rightarrow \text{rid, city, state, hasService}$$ 
+(assuming restaurant names are unique)
+
+**Customer Entity:**
+$$\text{CustomerPhone} \rightarrow \text{CustomerName, CustomerEmail, LoyaltyMember}$$
+$$\text{CustomerEmail} \rightarrow \text{CustomerName, CustomerPhone, LoyaltyMember}$$
+
+**Visit Entity:**
+$$\{\text{Restaurant, ServerEmpID, VisitDate, VisitTime, CustomerPhone}\} \rightarrow$$
+$$\text{MealType, PartySize, Genders, WaitTime, FoodBill, TipAmount, DiscountApplied,}$$
+$$\text{PaymentMethod, orderedAlcohol, AlcoholBill}$$
+
+### Key Observations:
+
+1. **Transitive Dependencies Exist:** Restaurant information (city, state) depends on Restaurant name
+2. **Partial Dependencies:** Server information is repeated for each visit
+3. **Multi-valued Dependencies:** A visit can have multiple party members (encoded in Genders string)
+4. **Sentinel Values:** "0000-00-00" for dates, 99 for party size, empty strings for missing data
+
+---
+
+## 2. Normalization to 3NF
+
+### Step 1: Identify Candidate Keys
+
+**Original Relation (from CSV):**
+- Candidate Key: {Restaurant, ServerEmpID, VisitDate, VisitTime, CustomerPhone}
+
+### Step 2: Decompose to 3NF
+
+Based on functional dependencies, I decompose into the following relations:
+
+#### **Restaurants** (1NF, 2NF, 3NF)
+- **Primary Key:** restaurantID
+- **Attributes:** restaurantName, city, state, hasService
+- **Source:** SQLite database
+- **FD:** restaurantID → restaurantName, city, state, hasService
+
+#### **Servers** (1NF, 2NF, 3NF)
+- **Primary Key:** serverID
+- **Attributes:** serverName, startDateHired, endDateHired, hourlyRate, birthDate, taxID
+- **Source:** CSV file
+- **FD:** serverID → serverName, startDateHired, endDateHired, hourlyRate, birthDate, taxID
+
+#### **Customers** (1NF, 2NF, 3NF)
+- **Primary Key:** customerID (auto-generated)
+- **Attributes:** customerName, phone, email, isLoyaltyMember
+- **Source:** CSV file
+- **FD:** customerID → customerName, phone, email, isLoyaltyMember
+- **Note:** Phone and email can uniquely identify customers, but we use surrogate key for flexibility
+
+#### **Visits** (1NF, 2NF, 3NF)
+- **Primary Key:** visitID (auto-generated)
+- **Foreign Keys:** restaurantID, serverID, customerID
+- **Attributes:** visitDate, visitTime, mealType, partySize, genders, waitTime, foodBill, alcoholBill, tipAmount, discount, paymentMethod, orderedAlcohol
+- **Source:** CSV file
+- **FD:** visitID → restaurantID, serverID, customerID, visitDate, visitTime, mealType, partySize, genders, waitTime, foodBill, alcoholBill, tipAmount, discount, paymentMethod, orderedAlcohol
+
+---
+
+## 3. Verification of 3NF
+
+### Restaurants Table:
+- ✓ **1NF:** All attributes are atomic
+- ✓ **2NF:** No partial dependencies (single attribute primary key)
+- ✓ **3NF:** No transitive dependencies
+
+### Servers Table:
+- ✓ **1NF:** All attributes are atomic
+- ✓ **2NF:** No partial dependencies (single attribute primary key)
+- ✓ **3NF:** No transitive dependencies
+
+### Customers Table:
+- ✓ **1NF:** All attributes are atomic
+- ✓ **2NF:** No partial dependencies (single attribute primary key)
+- ✓ **3NF:** No transitive dependencies
+
+### Visits Table:
+- ✓ **1NF:** All attributes are atomic
+- ✓ **2NF:** No partial dependencies (all non-key attributes depend on entire primary key)
+- ✓ **3NF:** No transitive dependencies (all foreign keys reference other tables directly)
+
+---
+
+## 4. Entity-Relationship Diagram (ERD)
+
+### ERD in Crow's Feet (IE) Notation
+```{r erd-diagram, echo=FALSE, out.width="90%", fig.align="center", fig.cap="Entity-Relationship Diagram in Crow's Feet Notation"}
+knitr::include_graphics("Kanad practicum 1.png")
+```
+
+### Relationships:
+
+1. **RESTAURANTS to VISITS:** One-to-Many
+   - One restaurant can have many visits
+   - Each visit occurs at exactly one restaurant
+
+2. **SERVERS to VISITS:** One-to-Many
+   - One server can serve many visits
+   - Each visit is served by at most one server (or none for take-out)
+
+3. **CUSTOMERS to VISITS:** One-to-Many
+   - One customer can make many visits
+   - Each visit is made by at most one identified customer (or anonymous)
+
+### Entity Descriptions:
+
+- **RESTAURANTS:** Stores information about restaurant locations including name, city, state, and whether they offer table service
+- **SERVERS:** Contains employee information for servers including hire dates, compensation, and personal details
+- **CUSTOMERS:** Tracks customer information including contact details and loyalty program membership
+- **VISITS:** Records each restaurant visit transaction with date/time, party information, bills, and payment details
+
+---
+
+## 5. Data Type Specifications
+
+### RESTAURANTS
+- `restaurantID`: INT (Primary Key, Auto-Increment)
+- `restaurantName`: VARCHAR(100) NOT NULL
+- `city`: VARCHAR(50) NOT NULL
+- `state`: VARCHAR(2) NOT NULL
+- `hasService`: BOOLEAN NOT NULL DEFAULT TRUE
+
+### SERVERS
+- `serverID`: INT (Primary Key)
+- `serverName`: VARCHAR(100) NOT NULL
+- `startDateHired`: DATE NOT NULL
+- `endDateHired`: DATE NULL (NULL means currently employed)
+- `hourlyRate`: DECIMAL(5,2) NOT NULL DEFAULT 0.00
+- `birthDate`: DATE NULL
+- `taxID`: VARCHAR(11) NULL
+
+### CUSTOMERS
+- `customerID`: INT (Primary Key, Auto-Increment)
+- `customerName`: VARCHAR(100) NULL
+- `phone`: VARCHAR(20) NULL
+- `email`: VARCHAR(100) NULL
+- `isLoyaltyMember`: BOOLEAN NOT NULL DEFAULT FALSE
+
+### VISITS
+- `visitID`: INT (Primary Key, Auto-Increment)
+- `restaurantID`: INT NOT NULL (Foreign Key → RESTAURANTS)
+- `serverID`: INT NULL (Foreign Key → SERVERS, NULL for take-out)
+- `customerID`: INT NULL (Foreign Key → CUSTOMERS, NULL for anonymous)
+- `visitDate`: DATE NOT NULL
+- `visitTime`: TIME NULL
+- `mealType`: VARCHAR(20) NULL
+- `partySize`: INT NOT NULL DEFAULT 1
+- `genders`: VARCHAR(50) NULL
+- `waitTime`: INT NOT NULL DEFAULT 0
+- `foodBill`: DECIMAL(10,2) NOT NULL DEFAULT 0.00
+- `alcoholBill`: DECIMAL(10,2) NOT NULL DEFAULT 0.00
+- `tipAmount`: DECIMAL(10,2) NOT NULL DEFAULT 0.00
+- `discount`: DECIMAL(10,2) NOT NULL DEFAULT 0.00
+- `paymentMethod`: VARCHAR(20) NULL
+- `orderedAlcohol`: BOOLEAN NOT NULL DEFAULT FALSE
+
+---
+
+## 6. Handling Special Cases
+
+### Sentinel Values:
+- **Date "0000-00-00":** Converted to NULL in database
+- **Date "9999-99-99":** Converted to NULL for endDateHired (means still employed)
+- **PartySize = 99:** Converted to 1 (default party size, as partySize cannot be NULL)
+- **Empty strings:** Converted to NULL for appropriate fields
+- **"N/A" server names:** Indicates take-out orders (serverID = NULL)
+
+### Business Rules:
+1. Take-out orders have no server assigned (serverID = NULL)
+2. Anonymous customers have no contact information (customerID = NULL)
+3. Currently employed servers have NULL endDateHired
+4. Discount values are decimal (0.1 = 10% discount, 0.15 = 15% discount)
+5. Alcohol bill only applies when orderedAlcohol = TRUE
+
+---
+
+## Summary
+
+The normalized database design ensures:
+- **Data Integrity:** Primary and foreign key constraints
+- **No Redundancy:** Each fact stored once
+- **Update Anomalies Eliminated:** Changes only in one place
+- **Query Efficiency:** Proper indexing on foreign keys
+- **Scalability:** Easy to add new restaurants, servers, customers, or visits
+
+All tables are in **Third Normal Form (3NF)**, eliminating redundancy while maintaining all necessary relationships for the business requirements.

@@ -1,0 +1,281 @@
+---
+title: "Analyze Sales"
+subtitle: "CS5200 Practicum I"
+author: "Kanad Motiwale"
+date: "Fall 2025"
+output:
+  pdf_document:
+    latex_engine: xelatex
+---
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
+```
+```{r load_libraries, echo=FALSE}
+# Install and load required packages
+if(!require(DBI)) install.packages("DBI", quiet = TRUE)
+if(!require(RMySQL)) install.packages("RMySQL", quiet = TRUE)
+if(!require(kableExtra)) install.packages("kableExtra", quiet = TRUE)
+if(!require(dplyr)) install.packages("dplyr", quiet = TRUE)
+
+library(DBI)
+library(RMySQL)
+library(kableExtra)
+library(dplyr)
+```
+```{r connect_db, echo=FALSE}
+# Connect to MySQL database
+mydb <- dbConnect(
+  RMySQL::MySQL(),
+  host = "",
+  port = 20149,
+  dbname = "",
+  user = "",
+  password = ""
+)
+```
+
+## Analysis by Restaurant
+
+This section analyzes visit patterns, customer loyalty, and spending by restaurant.
+```{r analysis_by_restaurant, echo=FALSE}
+# Query to get restaurant statistics
+query <- "
+SELECT 
+  r.restaurantName AS Restaurant,
+  COUNT(v.visitID) AS TotalVisits,
+  COUNT(DISTINCT v.customerID) AS UniqueCustomers,
+  SUM(CASE WHEN c.isLoyaltyMember = TRUE THEN 1 ELSE 0 END) AS LoyaltyMembers,
+  ROUND(SUM(v.foodBill + v.alcoholBill), 2) AS TotalSpent
+FROM restaurants r
+LEFT JOIN visits v ON r.restaurantID = v.restaurantID
+LEFT JOIN customers c ON v.customerID = c.customerID
+GROUP BY r.restaurantID, r.restaurantName
+ORDER BY TotalSpent DESC
+"
+
+restaurant_analysis <- dbGetQuery(mydb, query)
+
+# Create formatted table
+kable(restaurant_analysis, 
+      format = "latex",
+      booktabs = TRUE,
+      col.names = c("Restaurant", "Total Visits", "Unique Customers", 
+                    "Loyalty Members", "Total Spent ($)"),
+      caption = "Restaurant Performance Summary",
+      align = c("l", "r", "r", "r", "r")) %>%
+  kable_styling(latex_options = c("striped", "hold_position", "scale_down"),
+                font_size = 10) %>%
+  row_spec(0, bold = TRUE, background = "#4472C4", color = "white")
+```
+
+**Key Insights:**
+
+- Total visits across all restaurants: `r format(sum(restaurant_analysis$TotalVisits), big.mark=",")`
+- Average visits per restaurant: `r round(mean(restaurant_analysis$TotalVisits), 1)`
+- Highest revenue restaurant: `r restaurant_analysis$Restaurant[1]` with $`r format(restaurant_analysis$TotalSpent[1], big.mark=",")`
+
+\newpage
+
+## Sales & Visit Analytics
+
+This section provides detailed sales analytics and party size information for the prior 2 years.
+```{r calculate_years, echo=FALSE}
+# Get the date range from the data with error handling
+date_range <- dbGetQuery(mydb, "
+  SELECT 
+    MIN(visitDate) as min_date,
+    MAX(visitDate) as max_date,
+    YEAR(MAX(visitDate)) as max_year
+  FROM visits
+  WHERE visitDate IS NOT NULL
+")
+
+# Calculate the prior 2 years with validation
+if(nrow(date_range) > 0 && !is.na(date_range$max_year) && !is.null(date_range$max_year)) {
+  end_year <- as.integer(date_range$max_year)
+  start_year <- as.integer(end_year - 1)
+} else {
+  # Fallback to default years if no data
+  end_year <- 2024L
+  start_year <- 2023L
+}
+
+# Ensure years are valid integers
+if(is.na(end_year) || is.na(start_year)) {
+  end_year <- 2024L
+  start_year <- 2023L
+}
+```
+```{r sales_analytics, echo=FALSE}
+# Query for sales analytics for prior 2 years
+query <- sprintf("
+SELECT 
+  r.restaurantName AS Restaurant,
+  ROUND(SUM(v.foodBill + v.alcoholBill), 2) AS TotalRevenue,
+  ROUND(AVG(v.foodBill + v.alcoholBill), 2) AS AvgPerParty,
+  ROUND(AVG(CASE WHEN v.partySize IS NOT NULL THEN v.partySize END), 1) AS AvgPartySize
+FROM restaurants r
+LEFT JOIN visits v ON r.restaurantID = v.restaurantID
+WHERE v.visitDate IS NOT NULL AND YEAR(v.visitDate) BETWEEN %d AND %d
+GROUP BY r.restaurantID, r.restaurantName
+", start_year, end_year)
+
+sales_data <- dbGetQuery(mydb, query)
+
+# Handle case where no data for the year range
+if(nrow(sales_data) == 0) {
+  # Get data for any available years
+  query_all <- "
+  SELECT 
+    r.restaurantName AS Restaurant,
+    ROUND(SUM(v.foodBill + v.alcoholBill), 2) AS TotalRevenue,
+    ROUND(AVG(v.foodBill + v.alcoholBill), 2) AS AvgPerParty,
+    ROUND(AVG(CASE WHEN v.partySize IS NOT NULL THEN v.partySize END), 1) AS AvgPartySize
+  FROM restaurants r
+  LEFT JOIN visits v ON r.restaurantID = v.restaurantID
+  WHERE v.visitDate IS NOT NULL
+  GROUP BY r.restaurantID, r.restaurantName
+  "
+  sales_data <- dbGetQuery(mydb, query_all)
+}
+
+# Transpose data so restaurants are in columns
+metrics <- c("Total Revenue ($)", "Avg Per Party ($)", "Avg Party Size")
+transposed_data <- data.frame(Metric = metrics)
+
+if(nrow(sales_data) > 0) {
+  for(i in 1:nrow(sales_data)) {
+    rest_name <- sales_data$Restaurant[i]
+    transposed_data[[rest_name]] <- c(
+      format(sales_data$TotalRevenue[i], big.mark = ",", nsmall = 2),
+      format(sales_data$AvgPerParty[i], big.mark = ",", nsmall = 2),
+      format(sales_data$AvgPartySize[i], nsmall = 1)
+    )
+  }
+}
+
+# Create formatted table
+kable(transposed_data,
+      format = "latex",
+      booktabs = TRUE,
+      caption = sprintf("Sales Analytics for %d-%d", start_year, end_year),
+      align = c("l", rep("r", ncol(transposed_data)-1))) %>%
+  kable_styling(latex_options = c("striped", "hold_position", "scale_down"),
+                font_size = 9) %>%
+  row_spec(0, bold = TRUE, background = "#70AD47", color = "white") %>%
+  column_spec(1, bold = TRUE, width = "3cm")
+```
+
+**Analysis Period:** `r start_year` - `r end_year`
+
+**Performance Highlights:**
+
+- Highest average spending per party: $`r ifelse(nrow(sales_data) > 0, max(sales_data$AvgPerParty, na.rm=TRUE), 0)`
+- Largest average party size: `r ifelse(nrow(sales_data) > 0, max(sales_data$AvgPartySize, na.rm=TRUE), 0)` guests
+- Total revenue across all restaurants: $`r ifelse(nrow(sales_data) > 0, format(sum(sales_data$TotalRevenue, na.rm=TRUE), big.mark=","), "0")`
+
+\newpage
+
+## Trend by Year for Florida
+
+This chart shows the revenue trend across all Florida restaurants over time.
+```{r florida_trend, echo=FALSE, fig.width=7, fig.height=5.5, fig.align='center'}
+# Query for Florida revenue by year
+query <- "
+SELECT 
+  YEAR(v.visitDate) AS Year,
+  ROUND(SUM(v.foodBill + v.alcoholBill), 2) AS TotalRevenue
+FROM visits v
+JOIN restaurants r ON v.restaurantID = r.restaurantID
+WHERE r.state = 'FL' AND v.visitDate IS NOT NULL
+GROUP BY YEAR(v.visitDate)
+ORDER BY Year
+"
+
+florida_data <- dbGetQuery(mydb, query)
+
+# Only create plot if we have data
+if(nrow(florida_data) > 0) {
+  # Calculate y-axis limits with padding to prevent overlap
+  y_max <- max(florida_data$TotalRevenue)
+  y_min <- min(florida_data$TotalRevenue)
+  y_range <- y_max - y_min
+  y_limit_max <- y_max + (y_range * 0.15)  # Add 15% padding at top
+  y_limit_min <- max(0, y_min - (y_range * 0.05))  # Add 5% padding at bottom
+  
+  # Create line chart with adjusted margins for better centering
+  par(mar = c(5, 5.5, 3, 2))  # Increased left margin for y-axis labels
+  
+  plot(florida_data$Year, florida_data$TotalRevenue,
+       type = "b",
+       pch = 19,
+       col = "#0066CC",
+       lwd = 2.5,
+       cex = 1.3,
+       xlab = "Year",
+       ylab = "Total Revenue ($)",
+       main = "Florida Restaurant Revenue Trend",
+       cex.lab = 1.1,
+       cex.axis = 0.95,
+       cex.main = 1.2,
+       ylim = c(y_limit_min, y_limit_max),  # Use calculated limits
+       las = 1)  # Horizontal y-axis labels to prevent overlap
+  
+  # Add grid for better readability
+  grid(col = "lightgray", lty = "dotted", lwd = 0.5)
+  
+  # Add data labels with smart positioning
+  text(florida_data$Year, florida_data$TotalRevenue,
+       labels = paste0("$", format(round(florida_data$TotalRevenue/1000, 0), big.mark = ","), "K"),
+       pos = 3,
+       offset = 0.7,
+       cex = 0.75,
+       col = "#0066CC",
+       font = 2)
+  
+  # Add trend line
+  if(nrow(florida_data) > 1) {
+    trend_line <- lm(TotalRevenue ~ Year, data = florida_data)
+    abline(trend_line, col = "#CC0000", lty = 2, lwd = 2)
+    legend("topleft",
+           legend = c("Actual Revenue", "Trend Line"),
+           col = c("#0066CC", "#CC0000"),
+           lty = c(1, 2),
+           lwd = c(2.5, 2),
+           pch = c(19, NA),
+           cex = 0.85,
+           bg = "white",
+           box.lwd = 1)
+  }
+} else {
+  plot.new()
+  text(0.5, 0.5, "No Florida data available", cex = 1.5)
+}
+```
+
+**Florida Revenue Summary:**
+
+- Total years analyzed: `r nrow(florida_data)`
+- Year range: `r ifelse(nrow(florida_data) > 0, paste(min(florida_data$Year), "-", max(florida_data$Year)), "N/A")`
+- Peak revenue year: `r ifelse(nrow(florida_data) > 0, florida_data$Year[which.max(florida_data$TotalRevenue)], "N/A")` with $`r ifelse(nrow(florida_data) > 0, format(max(florida_data$TotalRevenue), big.mark=","), "0")`
+- Total Florida revenue: $`r ifelse(nrow(florida_data) > 0, format(sum(florida_data$TotalRevenue), big.mark=","), "0")`
+- Average annual revenue: $`r ifelse(nrow(florida_data) > 0, format(mean(florida_data$TotalRevenue), big.mark=","), "0")`
+```{r calculate_growth, echo=FALSE}
+if(nrow(florida_data) >= 2) {
+  first_year_revenue <- florida_data$TotalRevenue[1]
+  last_year_revenue <- florida_data$TotalRevenue[nrow(florida_data)]
+  growth_rate <- ((last_year_revenue - first_year_revenue) / first_year_revenue) * 100
+} else {
+  growth_rate <- 0
+}
+```
+
+`r if(nrow(florida_data) >= 2) paste0("**Growth Rate:** ", round(growth_rate, 1), "% from ", florida_data$Year[1], " to ", florida_data$Year[nrow(florida_data)]) else ""`
+
+---
+
+**Report Generated:** `r format(Sys.Date(), "%B %d, %Y")`
+```{r disconnect, echo=FALSE, include=FALSE}
+# Disconnect from database
+dbDisconnect(mydb)
+```
